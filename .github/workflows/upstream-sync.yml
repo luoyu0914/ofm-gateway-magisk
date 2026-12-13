@@ -159,7 +159,7 @@ jobs:
           # 校验通过后再由 Build & Release 出正式的双包。
           #
           # 引擎元数据仍会被 build.sh 装进 app。引擎版本钉在
-          # scripts/build-magpie-engine.mjs（revision 6a900e0d）里，与上游服务
+          # scripts/build-magpie-engine.mjs（revision 3bf298e7）里，与上游服务
           # 版本无关，这里用占位元数据跳过 Go/NDK 编译，避免每日巡检为了一份
           # 与本次同步无关的二进制多跑几分钟。
           mkdir -p .cache/magpie-meta

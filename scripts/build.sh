@@ -30,7 +30,7 @@ VCODE=$(sed -n 's/^versionCode=//p' "$ROOT/module/module.prop")
 if [ -z "${UPSTREAM_VERSION:-}" ] && [ -f "$ROOT/upstream.version" ]; then
   UPSTREAM_VERSION=$(tr -d '[:space:]' < "$ROOT/upstream.version")
 fi
-UPSTREAM_VERSION=${UPSTREAM_VERSION:-2.8.0}
+UPSTREAM_VERSION=${UPSTREAM_VERSION:-3.1.0}
 REPO_URL=${OFM_SOURCE_REPO:-https://github.com/Ebony-Vinyl/dsh-our-free-model.git}
 # 构建目录放到系统临时区：proot 下在工作区内跑 git clone / tar 容易被静默限制
 WORK=${OFM_BUILD_DIR:-${TMPDIR:-/tmp}/ofm-build}
@@ -204,6 +204,8 @@ else
          '/package.json' '/icon.svg' \
          '/src/*' '!/src/engine-parts/*' \
          '/packages/standalone/*' '!/packages/standalone/frontend/*' \
+         '/packages/local-hub/*' '/packages/plugin-sdk/*' \
+         '/vendor/ofm-native/*' '/vendor/dsh-std/*' \
          '/vendor/channel-pack/*' 2>/dev/null &&
        git -C "$SRC_DIR" checkout "$_tag" >/dev/null 2>&1; then
       return 0
@@ -242,7 +244,12 @@ copy('src', ('engine-parts',))
 # frontend/ 是管理页的 React 源码，运行时用的是构建好的 web/ 产物；
 # node_modules 与 lock 只有开发时装依赖用得上
 copy('packages/standalone', ('node_modules', 'package-lock.json',
-                            'tsconfig.json', 'frontend'))
+                            'tsconfig.json', 'frontend', 'tests'))
+
+# 3.1 的服务和插件平台在运行时还会按相对路径加载这些资源。
+for rel in ('packages/local-hub', 'packages/plugin-sdk', 'vendor/ofm-native', 'vendor/dsh-std'):
+    if os.path.isdir(os.path.join(src, rel)):
+        copy(rel, ('node_modules', 'tests', '__tests__'))
 
 # 渠道包仍按清单取：同目录的 src/*.ts 是 TypeScript 源码，运行只要构建产物
 vp = os.path.join(src, 'vendor/channel-pack')
@@ -263,7 +270,7 @@ PY
 fi
 
 # ofmctl.sh 以 "$RT_DIR/app" 为工作目录启动 CLI，层级不能变
-for _d in packages/standalone/cli.mjs packages/standalone/service.mjs vendor/channel-pack/pack.js; do
+for _d in packages/standalone/cli.mjs packages/standalone/service.mjs vendor/channel-pack/pack.js packages/local-hub/index.mjs packages/plugin-sdk/src/index.mjs vendor/ofm-native/active.json; do
   [ -e "$APP_DIR/$_d" ] || { echo "app 组装不完整：缺少 $_d" >&2; exit 1; }
 done
 
@@ -300,6 +307,8 @@ if [ -n "$_node" ]; then
 else
   echo "没有 node，跳过 import 图检查（CI 与本机都应该有）" >&2
 fi
+
+"$_node" "$APP_DIR/packages/standalone/cli.mjs" --help >/dev/null || exit 1
 
 tar -czf "$WORK/module/runtime/app.tgz" -C "$WORK" app
 

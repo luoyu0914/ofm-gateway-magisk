@@ -60,16 +60,16 @@
 ## 上游来源
 
 本模块不自己实现任何模型能力，只是把上游的现成服务搬到 Android 系统层运行。
-当前内置上游版本：**2.8.0**（以仓库根 `package.json` 为准；上游的
+当前内置上游版本：**3.1.0**（以仓库根 `package.json` 为准；上游的
 `packages/standalone/package.json` 版本号可能滞后，服务启动时的自报版本也可能与之不同，
 这属于上游自身的版本号不一致，不影响功能）。
 
-> **Magpie 模型引擎（Android/arm64）**：上游 2.8.0 只随包分发 win32 版 Magpie 引擎。
-> 本模块用与上游一致的参数交叉编译了 **android/arm64** 引擎（上游 magpie 钉子 `6a900e0d`），
+> **Magpie 模型引擎（Android/arm64）**：上游 3.1.0 只随包分发 win32 版 Magpie 引擎。
+> 本模块用与上游一致的参数交叉编译了 **android/arm64** 引擎（上游 magpie 钉子 `3bf298e7`），
 > 随模块运行时 `usr/` 分发（`/data/adb/ofm-runtime/usr/bin/magpie-android-arm64`），
 > 服务启动时由 `OFM_MAGPIE_BINARY` 指向它，因此在 Android 上也用上了 Magpie 引擎。
 > 引擎约 64 MB；加上随 `usr/` 分发的 Bun（约 83 MB，用于装 `@magpie-community/*` 插件），
-> 完整包约 93 MB。增量包仍只含 app（约 2.3 MB），但 usr 内容变化时（如新增 Bun）
+> 完整包约 93 MB。增量包仍只含 app（约 5 MB），但 usr 内容变化时（如新增 Bun）
 > 必须刷完整包。
 
 | 来源 | 地址 | 说明 |
@@ -88,12 +88,12 @@
 
 ## 安装
 
-每个版本会发两个附件，**先装完整包，之后日常升级刷增量包**：
+**v0.7.0 更换了 Magpie 引擎，从旧版升级请备份数据、覆盖安装完整包并重启。**
 
 | 文件 | 大小 | 什么时候下 |
 | --- | --- | --- |
-| `OFM_Gateway_Magisk_v<版本>.zip` | 约 35 MB | 第一次装，或换过 Node 运行时 |
-| `OFM_Gateway_Magisk_v<版本>_patch.zip` | 约 2 MB | 已经装过 0.4.2 及以上，日常升级用这个 |
+| `OFM_Gateway_Magisk_v<版本>.zip` | 约 100 MB | 首次安装或从 v0.6.x 及之前版本升级 |
+| `OFM_Gateway_Magisk_v<版本>_patch.zip` | 约 5 MB | 仅适用于已有相同运行时的设备 |
 
 1. 到 [Releases](../../releases) 下载对应的 zip
 2. 在 KernelSU / Magisk 模块页面选「从本地安装」，选中该 zip
@@ -258,7 +258,7 @@ su -c "sh $CTL info"               # 机器可读状态（WebUI 用）
 
 ```sh
 ./scripts/build.sh          # 完整包 ~35 MB：usr（Node）+ app
-./scripts/build.sh --patch  # 增量包 ~2 MB：只有 app
+./scripts/build.sh --patch  # 增量包 ~5 MB：只有 app
 ```
 
 产物分别是 `dist/OFM_Gateway_Magisk_v<版本>.zip` 与 `dist/OFM_Gateway_Magisk_v<版本>_patch.zip`。
@@ -268,7 +268,7 @@ su -c "sh $CTL info"               # 机器可读状态（WebUI 用）
 | 部分 | 解压后 | 压成 | 随版本变吗 | 来源 |
 | --- | --- | --- | --- | --- |
 | `usr/`（Node 与 Android 依赖库） | 90 MB | 33 MB | 几乎不变 | `.cache/node-runtime-arm64.tgz`，或 `--usr` 指定的目录/tgz |
-| `app/`（独立服务代码） | 约 8 MB | 约 2 MB | 每次升级变的就是它 | 从上游源码按版本组装 |
+| `app/`（独立服务代码） | 约 8 MB | 约 5 MB | 每次升级变的就是它 | 从上游源码按版本组装 |
 
 增量包靠**内容指纹**判断设备上的 `usr/` 能否复用：按「相对路径 + 逐文件 sha256」
 算出摘要（`usr-rev`，取前 16 位），与打包工具、压缩级别、mtime 全无关。
@@ -292,7 +292,7 @@ arm64 Magpie 引擎也放在 `.cache/`，由 `scripts/build-magpie-engine.mjs` �
 （引擎二进制，构建时被注入 `usr/bin/`）与 `.cache/magpie-meta/`（`engine.json`/`LICENSE`/`NOTICE.md`，
 随 app 分发）。也可用 `OFM_MAGPIE_ENGINE` / `OFM_MAGPIE_META` 指向已有产物。缺失时构建会报错。
 
-上游版本由 `UPSTREAM_VERSION` 控制（默认 `2.8.0`），仓库地址由 `OFM_SOURCE_REPO` 覆盖。
+上游版本由 `UPSTREAM_VERSION` 控制（默认 `3.1.0`），仓库地址由 `OFM_SOURCE_REPO` 覆盖。
 脚本会校验取到的 `package.json` 版本与期望值一致，不一致直接失败。
 
 构建前脚本会校验：
@@ -320,7 +320,7 @@ CodeArts / CodeBuddy / WorkBuddy 已从渠道包中移除。
 
 Actions 每次产出两个附件。`update.json` 的 `zipUrl` 决定管理器内更新拉哪个：
 
-- 指向 `..._patch.zip`：日常升级，约 2 MB（**默认这么配**）
+- 指向 `..._patch.zip`：日常升级，约 5 MB（**默认这么配**）
 - 指向完整 `...v<版本>.zip`：只有在**换了 Node 运行时**或包结构变更时才这么配 ——
   否则老用户会被推到一个装不上的增量包上，安装时明确报错中止
 

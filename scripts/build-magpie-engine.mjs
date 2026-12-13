@@ -3,7 +3,7 @@
  * 构建 arm64（Android/Termux ABI）版 Magpie 引擎二进制，并生成随包分发的元数据。
  *
  * 背景（方案 A）：
- *   上游 2.8.0 只随包分发 win32-x64 的 Magpie 引擎（engine.json 的 binaries 里只有
+ *   上游 3.1.0 只随包分发 win32-x64 的 Magpie 引擎（engine.json 的 binaries 里只有
  *   `win32-x64`）。模块跑在 Android/arm64 上，process.platform=android、process.arch=arm64，
  *   于是 `createMagpieEngine` 找不到可用引擎，模型列表里的 Magpie 供应商全部不可用。
  *
@@ -20,7 +20,7 @@
  *
  * 用法：
  *   node scripts/build-magpie-engine.mjs [--goos android] [--goarch arm64]
- *        [--revision 6a900e0d048e592cbc9120dd2c3f515aab9ef04a]
+ *        [--revision 3bf298e70a5949c146d18a8f595ed89f5601b68f]
  *        [--out .cache/magpie-android-arm64] [--meta .cache/magpie-meta]
  *        [--work .cache/magpie-build] [--go go] [--cc <clang>] [--cgo 0|1]
  *
@@ -45,7 +45,7 @@ import { chmod, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/prom
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const DEFAULT_REVISION = '6a900e0d048e592cbc9120dd2c3f515aab9ef04a' // 上游 2.8.0 钉子
+const DEFAULT_REVISION = '3bf298e70a5949c146d18a8f595ed89f5601b68f' // 上游 3.1.0 钉子
 const UPSTREAM = 'https://github.com/yetone/magpie.git'
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 
@@ -109,10 +109,10 @@ const env = {
 }
 if (wantCgo) env.CC = cc
 
-function run(command, args, cwd = source, capture = true) {
+function run(command, args, cwd = source, capture = true, buildEnv = env) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      cwd, env, shell: false, windowsHide: true,
+      cwd, env: buildEnv, shell: false, windowsHide: true,
       stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'],
     })
     let output = ''
@@ -160,14 +160,21 @@ async function main() {
   await run('git', ['checkout', '--detach', opts.revision], source, false)
   if (await run('git', ['rev-parse', 'HEAD']) !== opts.revision) throw new Error('revision 不一致')
 
+  // assetpack 在构建主机上运行，不能继承 Android 目标架构。
+  await run(opts.go, ['run', './build/assetpack', 'internal/gui/assets', 'internal/gui/assets.zip'], source, false, process.env)
+  const patch = await readFile(patchPath)
+  const sha = createHash('sha256').update(patch).digest('hex')
+  if (sha !== '50acab57addbd3821a6a293f2a6be4f496b4fb4a8e118b3cfd224f29e83747aa') throw new Error('OFM 引擎补丁校验失败')
+  await run('git', ['apply', patchPath])
+  applied = true
   const executable = `magpie-${opts.goos}-${opts.goarch}${opts.goos === 'windows' ? '.exe' : ''}`
   const temporary = path.join(opts.work, executable)
-  const flags = ['-tags', 'nogui', '-trimpath', '-buildvcs=true', '-ldflags', `-s -w -X main.version=${version}`]
+  const flags = ['-tags', 'nogui,packedassets', '-trimpath', '-buildvcs=true', '-ldflags', `-s -w -X main.version=${version}`]
   console.log(`build-magpie-engine: 构建 ${opts.goos}/${opts.goarch} @ ${opts.revision.slice(0, 12)} (${version}) …`)
   await run(opts.go, ['build', ...flags, '-o', temporary, '.'], source, false)
 
   const buildInfo = await run(opts.go, ['version', '-m', temporary])
-  if (!buildInfo.includes(`vcs.revision=${opts.revision}`) || buildInfo.includes('vcs.modified=true')) {
+  if (!buildInfo.includes(`vcs.revision=${opts.revision}`) || !buildInfo.includes('vcs.modified=true')) {
     throw new Error('构建产物的 VCS 来源校验未通过')
   }
   const digest = createHash('sha256')
@@ -176,7 +183,7 @@ async function main() {
 
   // 收集 Go 依赖许可证，生成 NOTICE.md（与上游逻辑一致）
   const modules = []
-  const listed = await run(opts.go, ['list', '-deps', '-tags', 'nogui', '-f',
+  const listed = await run(opts.go, ['list', '-deps', '-tags', 'nogui,packedassets', '-f',
     '{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}', '.'])
   const notices = [
     '# Magpie engine notices', '',
@@ -204,6 +211,7 @@ async function main() {
     for (const file of files) notices.push(`### ${file.replaceAll('\\', '/')}`, '', '```text',
       (await readFile(path.join(dir, file), 'utf8')).trimEnd(), '```', '')
   }
+  notices.push('## OFM 3.1.0: ' + path.basename(patchPath), sha, '```diff', patch.toString(), '```', '')
   const goroot = await run(opts.go, ['env', 'GOROOT'])
   notices.push('## Go runtime', '', '```text', (await readFile(path.join(goroot, 'LICENSE'), 'utf8')).trimEnd(), '```', '')
 
@@ -226,6 +234,7 @@ async function main() {
       cc: wantCgo ? cc : null,
       env: wantCgo ? { CGO_ENABLED: '1', CC: path.basename(cc) } : { CGO_ENABLED: '0' },
     },
+    patches: [{name: path.basename(patchPath), sha256: sha}],
     binaries: {}, // 引擎二进制随 usr 分发，由 OFM_MAGPIE_BINARY 指向
     modules,
   }
@@ -234,4 +243,8 @@ async function main() {
   console.log(`build-magpie-engine: 元数据 ${opts.meta}/{engine.json,LICENSE,NOTICE.md}`)
 }
 
-await main()
+const patchPath = path.join(ROOT, 'scripts/magpie-engine-patches/0001-agent-sync-skip-an-empty-catalog.patch')
+let applied = false
+try { await main() } finally {
+  if (applied) await run('git', ['apply', '-R', patchPath])
+}

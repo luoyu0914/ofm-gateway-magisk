@@ -3,7 +3,7 @@ name: Build & Release
 # 推 tag 即自动构建并发版；也可在 Actions 页面手动指定一个已有 tag 重跑。
 #
 # 每次发版产出两个附件：
-#   完整包 OFM_Gateway_Magisk_v<ver>.zip        约 93 MB，含 usr（Node 运行时 + arm64 Magpie 引擎 + bun）+ app
+#   完整包 OFM_Gateway_Magisk_v<ver>.zip        约 100 MB，含 usr（Node 运行时 + arm64 Magpie 引擎 + bun）+ app
 #   增量包 OFM_Gateway_Magisk_v<ver>_patch.zip  约  2 MB，只含 app
 # 日常升级刷增量包即可；只有换 Node 运行时 / 换包结构（如首次加入引擎）才需要完整包。
 #
@@ -68,7 +68,7 @@ jobs:
           echo "本次构建：tag=$TAG"
 
       - name: 检出该 tag 的代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           ref: ${{ steps.meta.outputs.tag }}
           fetch-depth: 0
@@ -92,9 +92,9 @@ jobs:
         run: sh scripts/test-restart.sh
 
       - name: 准备 Go 环境（用于构建 arm64 Magpie 引擎）
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.26.8'
+          go-version: '1.27.1'
           cache: false
 
       - name: 准备 Android NDK（cgo 构建引擎，修复 Android DNS）
@@ -109,7 +109,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           # 产出 .cache/magpie-android-arm64 与 .cache/magpie-meta/*
-          # 版本参数与上游 2.8.0 的 magpie 钉子一致（6a900e0d），build.sh 会把它注入 usr/
+          # 版本参数与上游 3.1.0 的 magpie 钉子一致（3bf298e7），build.sh 会把它注入 usr/
           # android/arm64 默认用 cgo + NDK clang 构建，让 DNS 走 bionic → netd（修复 Android 上 [::1]:53 失败）
           node scripts/build-magpie-engine.mjs
           ls -lh .cache/magpie-android-arm64
@@ -191,8 +191,8 @@ jobs:
             echo
             echo '| 文件 | 大小 | 什么时候下 |'
             echo '| --- | --- | --- |'
-            echo '| `OFM_Gateway_Magisk_v'"$VERSION"'.zip` | 约 93 MB | 第一次装，或从很老的版本升级，或本次换了包结构（如新增引擎、Bun） |'
-            echo '| `OFM_Gateway_Magisk_v'"$VERSION"'_patch.zip` | 约 2.3 MB | 已经装过同一 usr 结构的版本，日常升级用这个 |'
+            echo '| `OFM_Gateway_Magisk_v'"$VERSION"'.zip` | 约 100 MB | 第一次装，或从很老的版本升级，或本次换了包结构（如新增引擎、Bun） |'
+            echo '| `OFM_Gateway_Magisk_v'"$VERSION"'_patch.zip` | 约 5 MB | 已经装过同一 usr 结构的版本，日常升级用这个 |'
             echo
             echo '增量包只含服务代码，安装时会核对设备上已有的 Node 运行时；'
             echo '对不上会直接报错让你改刷完整包，不会装出半套。'
