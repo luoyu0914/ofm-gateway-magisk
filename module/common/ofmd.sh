@@ -110,9 +110,7 @@ process_queue() {
         if [ "$_rc" = 0 ]; then printf '0\n' >"$OFMD_WANT" 2>/dev/null; fi
         ;;
       restart)
-        _out1=$(svc_stop 2>&1); _rc1=$?
-        _out=$(svc_start 2>&1); _rc=$?
-        [ "$_rc1" = 0 ] || _out="停止阶段：$_out1 $_out"
+        _out=$(svc_restart 2>&1); _rc=$?
         if [ "$_rc" = 0 ]; then printf '1\n' >"$OFMD_WANT" 2>/dev/null; fi
         ;;
       *)

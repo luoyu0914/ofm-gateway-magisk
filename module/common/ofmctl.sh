@@ -474,15 +474,24 @@ svc_stop() {
     pid_cmdline "$_p" | grep -q "$RT_DIR" && kill -TERM "$_p" 2>/dev/null
   done
 
-  rm -f "$PIDFILE" "$LOG_PIDFILE" "$LOG_FIFO"
-  heal_stale_lock >/dev/null 2>&1
-  log_note "服务已停止"
   if ! pid_gone "$_pid"; then
+    log_note "停止失败：pid $_pid 仍在运行"
     echo "停止失败：pid $_pid 仍在运行"
     return 1
   fi
+  rm -f "$PIDFILE" "$LOG_PIDFILE" "$LOG_FIFO"
+  heal_stale_lock >/dev/null 2>&1
+  log_note "服务已停止"
   echo "服务已停止"
   return 0
+}
+
+svc_restart() {
+  _stop_msg=$(svc_stop 2>&1) || {
+    printf '停止阶段：%s\n' "$_stop_msg"
+    return 1
+  }
+  svc_start
 }
 
 # ---- 请求投递（面板 / 动作按钮 / 开机脚本用） ----
@@ -501,7 +510,7 @@ submit_action() {
     case "$_act" in
       start) _out=$(svc_start 2>&1); _rc=$? ;;
       stop) _out=$(svc_stop 2>&1); _rc=$? ;;
-      restart) _out=$(svc_stop 2>&1); _out2=$(svc_start 2>&1); _rc=$?; _out="$_out2" ;;
+      restart) _out=$(svc_restart 2>&1); _rc=$? ;;
       *) printf 'id=%s rc=1 msg=未知动作：%s\n' "$_id" "$_act"; return 1 ;;
     esac
     _msg=$(printf '%s' "${_out:-完成}" | tr '\n' ' ' | tr -s ' ')

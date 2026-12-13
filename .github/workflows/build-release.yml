@@ -41,6 +41,8 @@ env:
   # v0.4.2 发完之后建议改成 v0.4.2：那之后的基线是规整好的 usr.tgz，
   # 不必每次从老格式整包里抽 usr 重打（内容相同，只是省一步）。
   RUNTIME_BASE_TAG: v0.4.2
+  RUNTIME_BASE_REPO: luoyi0914/ofm-gateway-magisk
+  RUNTIME_SHA256: f48ac57ddea7b2f79d45cada39615098f9a19c34c403d71057b711144dcb41e8
 
 jobs:
   release:
@@ -86,6 +88,9 @@ jobs:
           [ "$PROP_VER" = "$JSON_VER" ] || { echo "module.prop 与 update.json 的 version 不一致" >&2; exit 1; }
           [ "$PROP_CODE" = "$JSON_CODE" ] || { echo "module.prop 与 update.json 的 versionCode 不一致" >&2; exit 1; }
 
+      - name: 验证服务重启逻辑
+        run: sh scripts/test-restart.sh
+
       - name: 准备 Go 环境（用于构建 arm64 Magpie 引擎）
         uses: actions/setup-go@v5
         with:
@@ -126,8 +131,8 @@ jobs:
         run: |
           mkdir -p /tmp/base
           gh release download "$BASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern 'OFM_Gateway_Magisk_*.zip' \
+            --repo "$RUNTIME_BASE_REPO" \
+            --pattern "OFM_Gateway_Magisk_${BASE_TAG}.zip" \
             --dir /tmp/base
           ls -lh /tmp/base
           # 基线 Release 可能同时挂着完整包和 _patch 增量包（v0.4.2 起如此），
@@ -135,6 +140,7 @@ jobs:
           BASE_ZIP=$(ls /tmp/base/OFM_Gateway_Magisk_*.zip | grep -v '_patch\.zip$' | head -n 1)
           [ -f "$BASE_ZIP" ] || { echo "基线包里找不到完整包 zip" >&2; exit 1; }
           echo "基线完整包：$(basename "$BASE_ZIP")"
+          echo "$RUNTIME_SHA256  $BASE_ZIP" | sha256sum -c -
           unzip -o -q "$BASE_ZIP" 'runtime/*' -d /tmp/base-x
 
           # 新格式直接有 usr.tgz；老格式（v0.4.1 及更早）只有整包 runtime-arm64.tgz，

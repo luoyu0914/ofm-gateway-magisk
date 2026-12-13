@@ -694,7 +694,7 @@
       if (logText.length > 3000) logText = "…（前略）\n" + logText.slice(-3000);
       var title = "【问题反馈】OFM 网关 " + day;
       var body = buildIssueBody(logText, day);
-      var url = "https://github.com/luoyi0914/ofm-gateway-magisk/issues/new?title=" +
+      var url = "https://github.com/luoyu0914/ofm-gateway-magisk/issues/new?title=" +
         encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
       return openUrl(url);
     }).catch(function (e) {
