@@ -369,11 +369,13 @@
     return "端口 " + p + "，Key " + (info.lan_key || "（尚未生成）");
   }
 
-  // 只取状态、不渲染：轮询期间不覆盖用户正在编辑的表单
-  function fetchInfo() {
-    return exec("sh " + q(CTL) + " info").then(function (r) {
+  // 等待启停只查 running，完成后再读取完整状态并刷新表单。
+  function fetchInfo(runningOnly) {
+    return exec("sh " + q(CTL) + (runningOnly ? " running" : " info")).then(function (r) {
       if (r.errno !== 0) throw new Error(r.stderr || "读取状态失败");
-      return parseKV(r.stdout);
+      var info = parseKV(r.stdout);
+      if (info.running !== "0" && info.running !== "1") throw new Error("无效的运行状态");
+      return info;
     });
   }
 
@@ -405,7 +407,7 @@
 
   // 读取按天日志清单，填充日期下拉；没有分天文件时补上今天
   function loadDays() {
-    return exec("sh " + q(CTL) + " log-days").then(function (r) {
+    return exec("sh " + q(CTL) + " log-days dates").then(function (r) {
       var sel = document.getElementById("logDay");
       var prev = sel.value || logDay;
       var days = [];
@@ -481,7 +483,7 @@
 
   // ---- 启停：面板只「投递请求」，由常驻守护进程执行 ----
   // 协议（ofmctl.sh submit）：stdout 一行 key=value，
-  //   rc=0 已完成 / rc=1 失败 / rc=2 处理中（不是错误，必须继续轮询 info）。
+  //   rc=0 已完成 / rc=1 失败 / rc=2 处理中（不是错误，必须继续轮询 running）。
   var ACT_POLL_MS = 800;
   var ACT_TIMEOUT_MS = 30000;
 
@@ -519,7 +521,7 @@
   function waitRunning(expectRunning) {
     var deadline = Date.now() + ACT_TIMEOUT_MS;
     function tick() {
-      return fetchInfo().then(function (info) {
+      return fetchInfo(true).then(function (info) {
         if ((info.running === "1") === expectRunning) return info;
         if (Date.now() >= deadline) return null;
         return sleep(ACT_POLL_MS).then(tick);

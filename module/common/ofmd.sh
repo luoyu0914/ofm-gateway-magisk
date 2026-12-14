@@ -91,7 +91,7 @@ clean_queue() {
   done
 }
 
-# 处理队列里所有请求，返回处理条数
+# 直接在主 shell 里记录处理条数，空队列不派生子 shell。
 process_queue() {
   _n=0
   for _req in "$QUEUE_DIR"/*.req; do
@@ -122,14 +122,14 @@ process_queue() {
     log_note "请求 $_act（id $_id）→ rc=$_rc：$_out"
     _n=$((_n + 1))
   done
-  printf '%s' "$_n"
 }
 
 # 服务意外退出时按意图标记拉回。连续失败要退避，避免把电量和日志刷爆。
 _fail=0
 _next_try=0
 supervise() {
-  [ "$(sed -n '1p' "$OFMD_WANT" 2>/dev/null)" = "1" ] || return 0
+  IFS= read -r _want 2>/dev/null <"$OFMD_WANT" || return 0
+  [ "$_want" = 1 ] || return 0
   is_running && { _fail=0; return 0; }
 
   _now=$(date '+%s')
@@ -196,15 +196,36 @@ esac
 
 # ---- 主循环 ----
 
-_loop=0
-while [ "$_running" = "1" ]; do
-  _n=$(process_queue)
-  [ "${_n:-0}" = "0" ] && supervise
-  _loop=$((_loop + 1))
-  # 每 5 分钟顺手清一次过期结果文件
-  [ $((_loop % 300)) = 0 ] && [ "$_loop" -gt 0 ] && clean_queue
-  sleep 1
-done
+# 先打开唤醒管道再扫队列，避免「扫完到开始等」之间漏掉通知。
+# 管道只作提示；即使客户端是旧版或通知丢失，最多 5 秒后也会再扫。
+# 处理请求和自愈时关闭 fd 8，不能让 Node / Magpie 继承读写端。
+run_loop() {
+  _elapsed=0
+  while [ "$_running" = 1 ]; do
+    process_queue 8>&-
+    [ "$_n" = 0 ] && supervise 8>&-
+    [ "$_running" = 1 ] || break
+    if [ "$1" = wake ] && [ -p "$OFMD_WAKE" ]; then
+      # 收到退出信号会中断 mksh 的 select，交给循环头的 _running 处理。
+      IFS= read -r -t 5 _notice 2>/dev/null <&8 || _elapsed=$((_elapsed + 5))
+    else
+      sleep 1
+      _elapsed=$((_elapsed + 1))
+    fi
+    if [ "$_elapsed" -ge 300 ]; then
+      clean_queue
+      _elapsed=0
+    fi
+  done
+  return 0
+}
+
+# dash 等不支持 read -t，或文件系统不支持 FIFO 时，保留一秒轮询。
+if (echo 1 | IFS= read -r -t 1 _probe) 2>/dev/null && mkfifo "$OFMD_WAKE" 2>/dev/null; then
+  run_loop wake 8<>"$OFMD_WAKE" || run_loop poll
+else
+  run_loop poll
+fi
 
 release_lock
 log_note "守护进程退出（pid $$）"

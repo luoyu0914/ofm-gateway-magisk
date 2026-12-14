@@ -64,10 +64,11 @@
 `packages/standalone/package.json` 版本号可能滞后，服务启动时的自报版本也可能与之不同，
 这属于上游自身的版本号不一致，不影响功能）。
 
-> **Magpie 模型引擎（Android/arm64）**：上游 3.1.0 只随包分发 win32 版 Magpie 引擎。
-> 本模块用与上游一致的参数交叉编译了 **android/arm64** 引擎（上游 magpie 钉子 `3bf298e7`），
-> 随模块运行时 `usr/` 分发（`/data/adb/ofm-runtime/usr/bin/magpie-android-arm64`），
-> 服务启动时由 `OFM_MAGPIE_BINARY` 指向它，因此在 Android 上也用上了 Magpie 引擎。
+> **Magpie 模型引擎（Android/arm64）**：模块交叉编译的引擎（上游 revision `3bf298e7`）
+> 随模块运行时 `usr/` 分发（`/data/adb/ofm-runtime/usr/bin/magpie-android-arm64`）。
+> 用管理密钥登录，打开「模型工作台」，在 **Magpie · Android arm64** 卡片点击启用。
+> 引擎由模块更新，不需要在网页里另行下载。状态查询不会主动启动引擎；启用成功后会记住选择，
+> 点停用可关闭引擎并取消随服务恢复。仅显示已内置不代表启动成功，需等工作台页面实际加载。
 > 引擎约 64 MB；加上随 `usr/` 分发的 Bun（约 83 MB，用于装 `@magpie-community/*` 插件），
 > 完整包约 93 MB。增量包仍只含 app（约 5 MB），但 usr 内容变化时（如新增 Bun）
 > 必须刷完整包。
@@ -151,9 +152,13 @@ App 一退出就会被系统回收 —— `setsid` / `nohup` 都改不了 cgroup
 （KernelSU-Next #1180 有实测）。所以页面不再直接执行启停，而是：
 
 1. `sh $CTL submit <start|stop|restart>` 把动作写进 `/data/adb/ofm/control/queue/`；
-2. 常驻守护进程 `ofmd.sh` 取走请求、真正执行启停，再把结果写回；
-3. 页面拿到 `rc=0`（完成）或 `rc=2`（处理中）后，每 800ms 查一次 `info`，
-   直到 `running` 变成预期值，最长等 30 秒；超时才报错。
+2. 投递完成后用 FIFO 唤醒常驻守护进程 `ofmd.sh`，由它取走请求、执行启停并写回结果；
+3. 页面拿到 `rc=0`（完成）或 `rc=2`（处理中）后，每 800ms 用 `running` 命令查一次进程状态，
+   最长等 30 秒。结束后才用 `info` 读取完整面板信息。
+
+FIFO 只传唤醒提示，动作仍以队列文件为准。空闲时每 5 秒检查一次队列和服务存活，
+因此意外退出后的自动拉起可能比原来多等约 4 秒。系统不支持 FIFO 或 shell 不支持
+`read -t` 时，自动回退到每秒轮询。
 
 守护进程由开机脚本在系统域拉起，所以退出管理器不影响它。若守护进程本身是从面板临时拉起的
 （例如开机脚本没跑、或你手动 `daemon stop` 过），它仍留在 App 域，`info` 会给出

@@ -295,6 +295,8 @@ if _node=$(command -v node 2>/dev/null); then
   # 再接入 OFM_MAGPIE_BUN 与默认国内镜像（bun 从 usr/bin 跑，dist 走 jsDelivr）
   "$_node" "$ROOT/scripts/magpie-bun-env.mjs" "$APP_DIR" ||
     { echo "Bun 环境变量/国内镜像补丁失败（上游结构可能变了）" >&2; exit 1; }
+  "$_node" "$ROOT/scripts/magpie-workbench.mjs" "$APP_DIR" ||
+    { echo "Magpie 内置工作台适配失败，请核对上游控制台" >&2; exit 1; }
 else
   echo "没有 node，无法做运行期补丁" >&2; exit 1
 fi

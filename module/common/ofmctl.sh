@@ -60,6 +60,7 @@ ofm_paths() {
   OFMD_CGROUP="$CONTROL_DIR/ofmd.cgroup"
   OFMD_PERSIST="$CONTROL_DIR/ofmd.persistent"
   OFMD_LOCKDIR="$CONTROL_DIR/ofmd.lock"
+  OFMD_WAKE="$OFMD_LOCKDIR/wake"
   OFMD_LOG="$CONTROL_DIR/ofmd.log"
   # 「服务应该处于运行状态」的意图标记：开机自启或用户点过启动置 1，点停止置 0。
   # 守护进程据此判断 node 意外退出该不该重新拉起。
@@ -86,7 +87,11 @@ valid_day() {
 
 # 最新一份日志：优先最新的分天文件，没有则回退旧版单文件 ofm.log
 latest_log_file() {
-  _ll=$(ls -1 "$LOG_DIR"/ofm-*.log 2>/dev/null | sort -r | head -n 1)
+  # 日期文件名按字典序即时间顺序，取 shell 展开的最后一项。
+  _ll=
+  for _log in "$LOG_DIR"/ofm-*.log; do
+    [ -f "$_log" ] && _ll=$_log
+  done
   if [ -n "$_ll" ]; then printf '%s' "$_ll"; return 0; fi
   if [ -f "$LOG_FILE" ]; then printf '%s' "$LOG_FILE"; return 0; fi
   return 1
@@ -192,19 +197,33 @@ wait_until() {
 
 ensure_dirs() {
   mkdir -p "$DATA_DIR" "$LOG_DIR" "$QUEUE_DIR"
-  chmod 0700 "$DATA_DIR" 2>/dev/null
-  chmod 0700 "$LOG_DIR" 2>/dev/null
-  chmod 0700 "$CONTROL_DIR" "$QUEUE_DIR" 2>/dev/null
+  chmod 0700 "$DATA_DIR" "$LOG_DIR" "$CONTROL_DIR" "$QUEUE_DIR" 2>/dev/null
+}
+
+# Android mksh / BusyBox ash 可直接按 NUL 读 argv，不用每次判活都派生 tr 和 grep。
+# 不支持 read -d 的 shell（如 dash）仍走原有管道。匹配独立参数或带路径的文件名。
+_ofm_read0=0
+if IFS= read -r -d '' _arg 2>/dev/null </proc/$$/cmdline; then _ofm_read0=1; fi
+pid_has_arg() {
+  pid_alive "$1" || return 1
+  if [ "$_ofm_read0" = 1 ]; then
+    while IFS= read -r -d '' _arg; do
+      case "$_arg" in "$2"|*/"$2") return 0 ;; esac
+    done 2>/dev/null <"/proc/$1/cmdline"
+    return 1
+  fi
+  tr '\0' '\n' 2>/dev/null <"/proc/$1/cmdline" | (
+    while IFS= read -r _arg; do
+      case "$_arg" in "$2"|*/"$2") exit 0 ;; esac
+    done
+    exit 1
+  )
 }
 
 is_running() {
-  [ -f "$PIDFILE" ] || return 1
-  _pid=$(cat "$PIDFILE" 2>/dev/null)
-  case "$_pid" in ''|*[!0-9]*) return 1 ;; esac
-  # PID 会被系统复用，光看 kill -0 会把别的进程误判为服务还在；
-  # 再核一下命令行确实是本模块的 node
-  pid_alive "$_pid" || return 1
-  pid_cmdline "$_pid" | grep -q "$APP_ENTRY"
+  _pid=
+  IFS= read -r _pid 2>/dev/null <"$PIDFILE" || [ -n "$_pid" ] || return 1
+  pid_has_arg "$_pid" "$APP_ENTRY"
 }
 
 # 上游 service.lock 的自愈判定。
@@ -302,10 +321,9 @@ save_config() {
 # ---- 守护进程判定 ----
 
 daemon_alive() {
-  [ -f "$OFMD_PIDFILE" ] || return 1
-  _dp=$(cat "$OFMD_PIDFILE" 2>/dev/null)
-  pid_alive "$_dp" || return 1
-  pid_cmdline "$_dp" | grep -q 'ofmd.sh'
+  _dp=
+  IFS= read -r _dp 2>/dev/null <"$OFMD_PIDFILE" || [ -n "$_dp" ] || return 1
+  pid_has_arg "$_dp" ofmd.sh
 }
 
 # 0 = 守护进程跑在 App 的 cgroup 里（退出管理器会被回收），1 = 落在系统域
@@ -502,7 +520,7 @@ svc_restart() {
 submit_action() {
   _act=$1
   _wait=${2:-12}
-  ensure_dirs
+  # daemon_ensure 统一创建目录，避免每次投递重复 mkdir/chmod。
   _id="$(date '+%s')-$$-$_act"
 
   if ! daemon_ensure "${OFM_CLIENT:-webui}"; then
@@ -525,7 +543,13 @@ submit_action() {
       return 1
     }
 
-  # 等结果文件出现（守护进程处理完才写）；到点还没有就报「处理中」，由面板继续轮询 info
+  # 请求以原子改名为准；只送一个唤醒提示，不通过管道传动作。
+  # 用读写方式打开，即使守护进程刚好退出也不会卡在等待读端。
+  if [ -p "$OFMD_WAKE" ]; then
+    echo 1 2>/dev/null 8<>"$OFMD_WAKE" >&8 || :
+  fi
+
+  # 等结果文件出现（守护进程处理完才写）；到点还没有就报「处理中」，由面板继续轮询 running
   _res_seen() { [ -f "$QUEUE_DIR/$_id.res" ]; }
   wait_until "$_wait" _res_seen
 
@@ -560,14 +584,14 @@ fi
 
 case "$1" in
   # 这三个不再直接起停服务，只投递请求给守护进程
-  start) ensure_dirs; submit_action start 20 ;;
-  stop) ensure_dirs; submit_action stop "${2:-15}" ;;
-  restart) ensure_dirs; submit_action restart 25 ;;
+  start) submit_action start 20 ;;
+  stop) submit_action stop "${2:-15}" ;;
+  restart) submit_action restart 25 ;;
   # 面板用的统一入口：把动作名当参数传，输出格式与上面三个相同。
   # 面板只认这一条协议，动作名由前端给，脚本侧不猜。
   submit)
     case "$2" in
-      start|stop|restart) ensure_dirs; submit_action "$2" "${3:-12}" ;;
+      start|stop|restart) submit_action "$2" "${3:-12}" ;;
       *) echo "用法：$0 submit start|stop|restart [等待秒数]" >&2; exit 1 ;;
     esac
     ;;
@@ -623,6 +647,10 @@ case "$1" in
       echo "守护进程：未运行（面板启停需要它；重启手机或点「动作」按钮可恢复）"
     fi
     ;;
+  # 面板等待启停时只需判活，不读取密钥、设备信息或日志。
+  running)
+    if is_running; then echo running=1; else echo running=0; fi
+    ;;
   # 供 WebUI 解析的机器可读输出，一行一个 key=value
   info)
     if is_running; then
@@ -647,7 +675,7 @@ case "$1" in
     # 就回退到启动日志里的实际端口；否则直接用落盘值
     _lan_actual=$_lan_req
     if [ -z "$_lan_actual" ] || [ "$_lan_actual" = "0" ]; then
-      if [ "$_isrun" = "1" ]; then
+      if [ "$LAN" = "1" ] && [ "$_isrun" = "1" ]; then
         _lan_actual=$(lan_actual_port)
       fi
     fi
@@ -717,15 +745,19 @@ case "$1" in
     [ -n "$_lf" ] && [ -f "$_lf" ] || { echo "暂无日志"; exit 0; }
     tail -n "$_n" "$_lf"
     ;;
-  # 供 WebUI 日志下拉：一行一个「day=YYYY-MM-DD size=字节」，最新的在前
+  # 默认保留 size 字段；面板只显示日期，跳过逐文件 wc。
   log-days)
-    if [ -d "$LOG_DIR" ]; then
-      ls -1 "$LOG_DIR"/ofm-*.log 2>/dev/null | sort -r | while IFS= read -r _f; do
-        _d=${_f##*/}; _d=${_d#ofm-}; _d=${_d%.log}
+    for _f in "$LOG_DIR"/ofm-*.log; do
+      [ -f "$_f" ] || continue
+      _d=${_f##*/}; _d=${_d#ofm-}; _d=${_d%.log}
+      valid_day "$_d" || continue
+      if [ "$2" = dates ]; then
+        echo "day=$_d"
+      else
         _sz=$(wc -c <"$_f" 2>/dev/null || echo 0)
         printf 'day=%s size=%s\n' "$_d" "${_sz:-0}"
-      done
-    fi
+      fi
+    done | sort -r
     ;;
   # 控制台数据：用 API Key 换会话再拉摘要，密钥不进 URL、不落盘。
   # 会话 cookie 从响应头里取、再用 Cookie 头带回：不依赖 curl 的 -c/-b cookie jar
@@ -755,7 +787,7 @@ case "$1" in
     printf '%s\n' "$_k"
     ;;
   *)
-    echo "用法：$0 start|stop|restart|submit <start|stop|restart>|status|info|daemon <start|stop|status>|set-config|log|log-days|console|mgmt-key" >&2
+    echo "用法：$0 start|stop|restart|submit <start|stop|restart>|status|running|info|daemon <start|stop|status>|set-config|log|log-days [dates]|console|mgmt-key" >&2
     exit 1
     ;;
 esac
