@@ -1,6 +1,6 @@
 {
-  "version": "v0.7.0",
-  "versionCode": 30,
-  "zipUrl": "https://github.com/luoyu0914/ofm-gateway-magisk/releases/download/v0.7.0/OFM_Gateway_Magisk_v0.7.0.zip",
+  "version": "v0.7.1",
+  "versionCode": 31,
+  "zipUrl": "https://github.com/luoyu0914/ofm-gateway-magisk/releases/download/v0.7.1/OFM_Gateway_Magisk_v0.7.1.zip",
   "changelog": "https://raw.githubusercontent.com/luoyu0914/ofm-gateway-magisk/main/CHANGELOG.md"
 }
